@@ -173,6 +173,9 @@ body.en-only .zh.show{filter:none;user-select:auto}
 .mic{width:96px;height:96px;border-radius:50%;border:0;background:var(--coral);color:#fff;font-size:2.4rem;cursor:pointer;box-shadow:0 5px 0 #be123c}
 .mic.rec{animation:pulse 1s infinite}@keyframes pulse{50%{transform:scale(1.1)}}
 
+.tbl{width:100%;border-collapse:collapse;font-size:.92rem}.tbl th,.tbl td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.tbl th{color:var(--muted);font-weight:700}.tbl tr.me td{background:var(--brand-l);font-weight:800}
+
 </style>
 </head>
 <body>
@@ -1515,7 +1518,7 @@ route("/report", (el) => {
     <div class="card mt"><h3>最近 7 天获得的经验</h3><div class="days">${days.map((d) => `<div title="${d.key}：${d.xp} 经验，答题 ${d.answers}"><span>${d.xp || ""}</span><i style="height:${(d.xp / maxXp) * 100}%"></i>${"日一二三四五六"[d.d.getDay()]}</div>`).join("")}</div></div>
     <div class="card mt"><h3>各项能力正确率</h3>${Object.keys(SKILL_NAMES).filter((k) => S.skills[k]).map((k) => { const x = S.skills[k], p = Math.round((x.c / x.t) * 100);
       return `<div class="skill"><span>${SKILL_NAMES[k]}</span><div class="bar"><i style="width:${p}%"></i></div><span class="small">${p}% · ${x.t}题</span></div>`; }).join("") || `<p class="muted">还没有答题记录。</p>`}</div>
-    <div class="card mt"><h3>📝 考试</h3>${S.exams.length ? S.exams.slice(-5).reverse().map((e) => `<div class="spread small" style="padding:4px 0"><span>${esc(e.date)} · ${e.kind === "placement" ? "定级考试" : LEVELS[e.level] + "级别考试"}</span><span>${esc(e.stage)}${e.kind === "placement" ? ` · 词汇约 ${e.vocab}` : ` · ${Math.round(e.acc[0] * 100)}%`}</span></div>`).join("") : `<p class="muted small">还没考过，<a href="#/exam">去考一次</a>。</p>`}</div>
+    <div class="card mt"><h3>📝 考试</h3>${S.exams.length ? S.exams.slice(-5).reverse().map((e) => `<div class="spread small" style="padding:4px 0"><span>${esc(e.date)} · ${e.kind === "placement" ? "定级考试" : LEVELS[e.level] + "级别考试"}</span><span>${e.kind === "placement" && e.score != null ? `${e.score} 分 · 雅思约 ${e.band} · ` : ""}${esc(e.stage)}${e.kind === "placement" ? ` · 词汇约 ${e.vocab}` : ` · ${Math.round(e.acc[0] * 100)}%`}</span></div>`).join("") : `<p class="muted small">还没考过，<a href="#/exam">去考一次</a>。</p>`}</div>
     <div class="card mt"><h3>游戏成绩</h3>${GAMES.map((g) => { const x = S.games[g.code];
       return `<div class="spread small" style="padding:4px 0"><span>${g.icon} ${g.name}</span><span>${x ? `${x.played} 局 · 最好 ${starText(x.best)}` : "还没玩过"}</span></div>`; }).join("")}</div>`;
 });
@@ -1813,9 +1816,26 @@ function stageOf(acc) {
   const a = acc.map(guessAdj);
   return !(a[0] >= 0.5) ? 0 : !(a[1] >= 0.5) ? 1 : !(a[2] >= 0.5) ? 2 : 3;
 }
+// 0-100 score: 入门 30% + 初级 35% + 高级 35% (each with lucky guesses removed)
+const examScore = (acc) => Math.round(100 * (0.3 * guessAdj(acc[0]) + 0.35 * guessAdj(acc[1]) + 0.35 * guessAdj(acc[2])));
+const bandOf = (score) => Math.min(7.5, Math.max(1, Math.round((1 + score / 15) * 2) / 2));
+const SCORE_TABLE = [
+  [0, 15, "1.0 – 2.0", "A1 以下", "刚接触英语，只认识少量单词。"],
+  [15, 30, "2.0 – 3.0", "A1 – A2", "能听懂、说出很简单的日常词句。"],
+  [30, 45, "3.0 – 4.0", "A2", "能应付简单的日常交流（问路、点餐、购物）。"],
+  [45, 60, "4.0 – 5.0", "B1", "能应付旅行和工作中大部分基本沟通。"],
+  [60, 75, "5.0 – 6.0", "B1 – B2", "能读懂一般文章，表达比较流利。"],
+  [75, 90, "6.0 – 7.0", "B2", "能比较自如地学习、工作和交流。"],
+  [90, 101, "7.0 以上", "C1", "词汇很扎实（这个测试最高只能测到这里）。"],
+];
+const rowOf = (score) => SCORE_TABLE.find(([a, b]) => score >= a && score < b) || SCORE_TABLE[SCORE_TABLE.length - 1];
+const tableHtml = (score = -1) => `<table class="tbl"><tr><th>分数</th><th>约等于雅思</th><th>欧洲标准 CEFR</th><th>大概水平</th></tr>${SCORE_TABLE.map(([a, b, ielts, cefr, txt]) =>
+  `<tr class="${score >= a && score < b ? "me" : ""}"><td>${a}–${Math.min(100, b - 1)}</td><td>${ielts}</td><td>${cefr}</td><td>${txt}</td></tr>`).join("")}</table>
+  <p class="small muted mt">⚠️ 这是“估算”，不是官方成绩。真正的雅思要考听、说、读、写四项，这个测试只测词汇、听音辨词、句子填空和阅读理解，所以只能给你一个大概的参考范围，误差约 ±0.5 分。</p>`;
+const SECTION = { meaning: "词汇", listen: "听力", cloze: "句子", reading: "阅读" };
 const vocabEstimate = (acc) => Math.round(acc.reduce((t, a, i) => t + guessAdj(a) * wordsOf(i + 1).length, 0));
 
-function makeQuestions(level, nMeaning, nCloze, nListen) {
+function makeQuestions(level, nMeaning, nCloze, nListen, nRead = 0) {
   const pool = wordsOf(level), plain = pool.filter((w) => /^[A-Za-z]+$/.test(w.headword));
   const qs = [];
   const opts4 = (right, others) => shuffle([right, ...sample(others.filter((x) => x !== right), 3)]);
@@ -1840,37 +1860,48 @@ function makeQuestions(level, nMeaning, nCloze, nListen) {
     if (canSay) qs.push({ level, kind: "listen", text: "🔊 听发音，选出听到的单词", say: w.headword, options: opts4(w.headword, plain.map((x) => x.headword)), right: w.headword, prompt: "点喇叭听一听" });
     else qs.push({ level, kind: "meaning", text: w.meaning_zh, say: null, options: opts4(w.headword, plain.map((x) => x.headword)), right: w.headword, prompt: "这个中文对应哪个英文单词？" });
   }
+  const rr = rng(`x${Math.random()}`);
+  const arts = sample(ARTICLES.filter((a) => a.level === level), nRead);
+  for (const a of arts) {
+    const q = a.quiz[Math.floor(Math.random() * a.quiz.length)];
+    qs.push({ level, kind: "reading", passage: a.paras.map((p) => p.en).join(" "), text: q.q, say: null, options: shuffle(q.options, rr), right: q.options[0], prompt: "读短文，回答问题：" });
+  }
   return qs;
 }
 
 route("/exam", (el) => {
   const hist = S.exams.slice(-6).reverse();
+  const last = S.exams.filter((e) => e.kind === "placement").pop();
   const passed = (lv) => S.exams.some((e) => e.kind === "level" && e.level === lv && e.acc[0] >= 0.8);
-  el.innerHTML = `<h1>📝 考试</h1><p class="muted">考一考，看看你现在是什么水平。题目是选择题：单词意思、听音辨词、句子填空。</p>
-    <div class="grid g2"><a class="tile c-sky" href="#/exam/placement"><span class="em">🎯</span><h3>定级考试</h3><p>30 题，入门 / 初级 / 高级各 10 题，大约 8 分钟，测出你现在的阶段。</p><span class="go">开始 ▶</span></a>
+  el.innerHTML = `<h1>📝 考试</h1><p class="muted">考一考，看看你现在是什么水平。题目是选择题：单词意思、听音辨词、句子填空、阅读理解。成绩按 100 分计算，并换算成大概的雅思分数和 CEFR 等级。</p>
+    ${last && last.score != null ? `<div class="card mb center"><div class="muted small">你最近一次定级成绩（${esc(last.date)}）</div><div style="font-size:2.4rem;font-weight:800">${last.score} 分 <span class="pill brand">约雅思 ${last.band}</span></div></div>` : ""}
+    <div class="grid g2"><a class="tile c-sky" href="#/exam/placement"><span class="em">🎯</span><h3>定级考试</h3><p>36 题，入门 / 初级 / 高级各 12 题，约 10 分钟，给出 100 分制成绩和估算的雅思分数。</p><span class="go">开始 ▶</span></a>
       <div class="card"><h3>🏅 级别考试</h3><p class="muted small">只考一个级别，20 题，答对 80% 以上算通过。</p>
       ${[1, 2, 3].map((n) => `<div class="spread mt"><span>${LEVELS[n]} ${passed(n) ? "✅ 已通过" : ""}</span><a class="btn small" href="#/exam/level${n}">考${LEVELS[n]}</a></div>`).join("")}</div></div>
-    <h2 class="mt2">考试记录</h2>${hist.length ? hist.map((e, i) => `<div class="card mt"><div class="spread"><b>${esc(e.date)} · ${e.kind === "placement" ? "定级考试" : LEVELS[e.level] + "级别考试"}</b><span class="pill brand">${esc(e.stage || (e.acc[0] >= 0.8 ? "通过" : "未通过"))}</span></div>
-      <p class="small muted">${e.kind === "placement" ? `入门 ${Math.round(e.acc[0] * 100)}% · 初级 ${Math.round(e.acc[1] * 100)}% · 高级 ${Math.round(e.acc[2] * 100)}% · 估计词汇量约 ${e.vocab} 个` : `得分 ${Math.round(e.acc[0] * 100)}%`}</p></div>`).join("") : `<p class="muted">还没有考过。先做一次定级考试吧！</p>`}`;
+    <h2 class="mt2">📊 成绩对照表</h2><div class="card" style="overflow-x:auto">${tableHtml(last ? last.score : -1)}</div>
+    <h2 class="mt2">考试记录</h2>${hist.length ? hist.map((e, i) => `<div class="card mt"><div class="spread"><b>${esc(e.date)} · ${e.kind === "placement" ? "定级考试" : LEVELS[e.level] + "级别考试"}</b><span class="pill brand">${e.score != null && e.kind === "placement" ? `${e.score} 分 · 约雅思 ${e.band}` : esc(e.stage || (e.acc[0] >= 0.8 ? "通过" : "未通过"))}</span></div>
+      <p class="small muted">${e.kind === "placement" ? `${esc(e.stage)} · 入门 ${Math.round(e.acc[0] * 100)}% · 初级 ${Math.round(e.acc[1] * 100)}% · 高级 ${Math.round(e.acc[2] * 100)}% · 估计词汇量约 ${e.vocab} 个` : `得分 ${Math.round(e.acc[0] * 100)}%`}</p></div>`).join("") : `<p class="muted">还没有考过。先做一次定级考试吧！</p>`}`;
 });
 
 route("/exam/:kind", (el, kind) => {
   const level = kind.startsWith("level") ? +kind.slice(5) : 0;
   if (kind !== "placement" && !LEVELS[level]) { el.innerHTML = `<div class="card center"><a class="btn" href="#/exam">回考试页面</a></div>`; return; }
-  const qs = kind === "placement" ? [1, 2, 3].flatMap((l) => makeQuestions(l, 4, 3, 3)) : makeQuestions(level, 10, 5, 5);
+  const qs = kind === "placement" ? [1, 2, 3].flatMap((l) => makeQuestions(l, 4, 3, 3, 2)) : makeQuestions(level, 8, 4, 4, 4);
   window.__examQs = qs; // handy for testing
-  const st = { i: 0, right: [0, 0, 0, 0], total: [0, 0, 0, 0] };
+  const st = { i: 0, right: [0, 0, 0, 0], total: [0, 0, 0, 0], sec: {} };
   const draw = () => {
     if (st.i >= qs.length) return finish();
     const q = qs[st.i];
     el.innerHTML = `<a class="back" href="#/exam">← 退出考试</a><div class="spread mt"><h1>📝 ${kind === "placement" ? "定级考试" : LEVELS[level] + "级别考试"}</h1><span class="muted">第 ${st.i + 1} / ${qs.length} 题</span></div>
       <div class="progress mb"><i style="width:${(st.i / qs.length) * 100}%"></i></div>
-      <div class="card rise"><p class="muted">${esc(q.prompt)}</p><p style="font-size:1.6rem;font-weight:800">${esc(q.text)} ${q.say ? speakBtn(q.say) : ""}</p>
+      <div class="card rise"><p class="muted">${esc(q.prompt)}</p>${q.passage ? `<p class="art en" style="background:var(--brand-50);padding:10px 14px;border-radius:14px">${esc(q.passage)}</p>` : ""}
+        <p style="font-size:${q.passage ? "1.2rem" : "1.6rem"};font-weight:800">${esc(q.text)} ${q.say ? speakBtn(q.say) : ""}</p>
         ${q.options.map((o, j) => `<button class="opt" data-j="${j}">${esc(o)}</button>`).join("")}</div><div id="fb" class="mt"></div>`;
     if (q.say && q.kind === "listen") Speech.say(q.say);
     $$(".opt", el).forEach((b) => b.addEventListener("click", () => {
       const ok = q.options[+b.dataset.j] === q.right;
       st.total[q.level]++; if (ok) st.right[q.level]++;
+      const sc = (st.sec[q.kind] ||= [0, 0]); sc[1]++; if (ok) sc[0]++;
       $$(".opt", el).forEach((x) => { x.disabled = true; if (q.options[+x.dataset.j] === q.right) x.classList.add("ok"); });
       if (!ok) b.classList.add("no");
       record("exam", ok); Sound.play(ok ? "correct" : "wrong");
@@ -1882,20 +1913,30 @@ route("/exam/:kind", (el, kind) => {
     const prev = S.exams.filter((e) => e.kind === "placement").pop();
     let body, entry;
     if (kind === "placement") {
-      const stage = stageOf(acc), vocab = vocabEstimate(acc);
-      entry = { date: todayKey(), kind, level: 0, acc, stage: STAGES[stage], vocab };
+      const stage = stageOf(acc), vocab = vocabEstimate(acc), score = examScore(acc), band = bandOf(score), row = rowOf(score);
+      entry = { date: todayKey(), kind, level: 0, acc, stage: STAGES[stage], vocab, score, band };
+      const secs = Object.entries(st.sec).map(([k, [r, t]]) => [SECTION[k] || k, Math.round(100 * guessAdj(r / t))]);
+      const diff = prev && prev.score != null ? score - prev.score : null;
       const better = prev ? (stage > STAGES.indexOf(prev.stage) ? "比上次进步了 📈" : stage === STAGES.indexOf(prev.stage) ? "和上次同一阶段" : "比上次低一点，多复习一下") : "这是你的第一次定级";
       const rec = Math.min(3, Math.max(1, stage === 0 ? 1 : stage === 1 ? 2 : 3));
-      body = `<div style="font-size:3rem">${["🌱", "🌿", "🌳", "🏆"][stage]}</div><h1>你的阶段：${STAGES[stage]}</h1><p class="muted">${better}${prev ? `（上次：${esc(prev.stage)}，词汇量约 ${prev.vocab}）` : ""}</p>
-        <p style="font-size:1.2rem">估计认识的单词：<b>约 ${vocab}</b> 个</p>
+      body = `<div style="font-size:3rem">${["🌱", "🌿", "🌳", "🏆"][stage]}</div><div class="muted">你的成绩</div>
+        <div style="font-size:3.4rem;font-weight:800;line-height:1">${score} <small style="font-size:1.2rem">/ 100</small></div>
+        <p style="font-size:1.3rem;margin:.4em 0"><span class="pill brand">约等于雅思 ${band}</span> <span class="pill mint">CEFR ${row[3]}</span></p>
+        <p class="muted small">估算范围：雅思 ${row[2]}（误差约 ±0.5）</p>
+        <h2>${STAGES[stage]}</h2><p class="muted">${better}${prev ? `（上次：${esc(prev.stage)}${prev.score != null ? `，${prev.score} 分${diff != null ? `，${diff >= 0 ? "+" : ""}${diff} 分` : ""}` : ""}）` : ""}</p>
+        <p class="muted small">${row[4]}</p>
+        ${secs.map(([n, v]) => `<div class="skill"><span>${n}</span><div class="bar"><i style="width:${v}%"></i></div><span class="small">${v} 分</span></div>`).join("")}
+        <p style="font-size:1.1rem">估计认识的单词：<b>约 ${vocab}</b> 个</p><h3>各级别正确率</h3>
         ${[1, 2, 3].map((l, i) => `<div class="skill"><span>${LEVELS[l]}</span><div class="bar"><i style="width:${Math.round(acc[i] * 100)}%"></i></div><span class="small">${Math.round(acc[i] * 100)}%</span></div>`).join("")}
-        <p class="mt">${STAGE_TEXT[stage]}</p><div class="row" style="justify-content:center"><button class="btn" id="setlv">按“${LEVELS[rec]}”级别学习</button><a class="btn ghost" href="#/exam">考试记录</a></div>`;
+        <p class="mt">${STAGE_TEXT[stage]}</p><details class="mt"><summary>📊 看成绩对照表</summary>${tableHtml(score)}</details><div class="row" style="justify-content:center"><button class="btn" id="setlv">按“${LEVELS[rec]}”级别学习</button><a class="btn ghost" href="#/exam">考试记录</a></div>`;
       setTimeout(() => $("#setlv")?.addEventListener("click", () => { S.settings.level = rec; save(); toast(`已切换到${LEVELS[rec]}级别`); go("#/"); }), 0);
     } else {
       const pass = acc[0] >= 0.8;
       entry = { date: todayKey(), kind: "level", level, acc, stage: pass ? "通过" : "未通过" };
+      const pts = Math.round(acc[0] * 100), LV_BAND = { 1: "雅思约 2.0 – 3.5（A1–A2）", 2: "雅思约 3.5 – 5.0（A2–B1）", 3: "雅思约 5.0 – 6.5（B1–B2）" }[level];
       body = `<div style="font-size:3rem">${pass ? "🏅" : "💪"}</div><h1>${LEVELS[level]}级别考试：${pass ? "通过！" : "还差一点"}</h1>
-        <p style="font-size:1.6rem;font-weight:800">${Math.round(acc[0] * 100)}%</p><p class="muted">${pass ? "80% 以上算通过，可以去下一个级别了。" : "需要 80% 才算通过。多复习、多玩游戏，再考一次。"}</p>
+        <p style="font-size:2.4rem;font-weight:800">${pts} 分 <small style="font-size:1rem">/ 100</small></p>
+        <p class="muted small">${LEVELS[level]}级别的难度大约相当于 ${LV_BAND}。这个分数表示你掌握了这个级别内容的程度，及格线 80 分。</p><p class="muted">${pass ? "80% 以上算通过，可以去下一个级别了。" : "需要 80% 才算通过。多复习、多玩游戏，再考一次。"}</p>
         <div class="row" style="justify-content:center"><a class="btn" href="#/exam/level${level}">再考一次</a><a class="btn ghost" href="#/review">去复习</a></div>`;
     }
     S.exams.push(entry); save();
