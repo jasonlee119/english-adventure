@@ -589,6 +589,7 @@ const blank = () => ({
   lessons: {},       // lesson code: best score (0-5)
   games: {},         // game code: {played, best}
   rewarded: {},      // reward key: 1 (each source rewarded once)
+  pos: {},           // where the learner stopped: "w1" (words) / "s1" (sentences) per level -> index
   exams: [],         // {date, kind, level, acc:[a1,a2,a3], stage, vocab}
   settings: { voice: "", rate: 0.9, muted: false, showZh: true, autoRead: true, level: 1 },
 });
@@ -677,13 +678,21 @@ function noteWordResult(key, correct) {
 const BOX_DAYS = [0, 1, 2, 4, 8, 16, 32];
 const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return todayKey(d); };
 const isDue = (v) => !v.due || v.due <= todayKey();
+const doneToday = () => Object.values(S.vocab).filter((v) => v.last === todayKey()).length;
+/** "今天该复习" / "3 天后复习" text for a notebook word */
+function memText(v) {
+  if (v.status === "mastered") return "已掌握，不用复习";
+  if (isDue(v)) return "今天该复习";
+  const n = Math.round((new Date(v.due + "T00:00:00") - new Date(todayKey() + "T00:00:00")) / 86400000);
+  return n <= 1 ? "明天复习" : `${n} 天后复习`;
+}
 const dueWords = () => WORDS.filter((w) => S.vocab[w.key] && S.vocab[w.key].status !== "mastered" && isDue(S.vocab[w.key]));
 /** The learner answered a flash card: known = "记住了", otherwise "不认识". Only these two record anything. */
 function rateWord(key, known) {
   const v = (S.vocab[key] ||= { status: "new", added: todayKey(), right: 0, wrong: 0 });
   if (known) { v.right++; v.box = Math.min(6, (v.box ?? 1) + 1); v.status = v.box >= 5 ? "mastered" : "learning"; }
   else { v.wrong++; v.box = 0; v.status = "learning"; }
-  v.due = addDays(BOX_DAYS[v.box]);
+  v.due = addDays(BOX_DAYS[v.box]); v.last = todayKey();
   record("vocab", known);
   grant(known ? 2 : 1, 0, { cap: ["flash", 60] });
   save();
@@ -836,6 +845,12 @@ const STORY_COLORS = { detective: "c-indigo", life: "c-life", adventure: "c-adv"
 const CATEGORY_NAMES = { detective: "悬疑侦探", life: "日常生活", adventure: "动作冒险" };
 
 const todaySentence = () => { const pool = sentencesOf(); return pool[((dayOrdinal() % pool.length) + pool.length) % pool.length]; };
+/** the sentence the learner is on: continues where they stopped; starts from today's sentence */
+function currentSentence() {
+  const pool = sentencesOf(), k = "s" + curLevel();
+  if (S.pos[k] == null || S.pos[k] >= pool.length) S.pos[k] = pool.indexOf(todaySentence());
+  return { pool, i: S.pos[k], s: pool[S.pos[k]], k };
+}
 const storyDone = (code) => Object.keys(S.stories[code]?.stages || {}).length;
 const nextStage = (code) => { const n = storyDone(code) + 1; return n <= STORY[code].stages.length ? n : null; };
 const playedToday = (code) => !!S.rewarded[`game:${code}:${todayKey()}`];
@@ -876,22 +891,24 @@ route("/", (el) => {
 
 // ================================================================ daily sentence
 route("/sentence", (el) => {
-  const s = todaySentence();
+  const { pool, i, s, k } = currentSentence();
+  const isToday = s === todaySentence();
   const learned = !!S.sentences[s.key];
   const kw = (s.keywords || []).map((k) => WORD[k]).filter(Boolean);
   const learnedList = SENTENCES.filter((x) => S.sentences[x.key]);
   const lvTotal = sentencesOf().length, lvDone = learnedList.filter((x) => x.level === curLevel()).length;
   el.innerHTML = `
-    <h1>💬 每日短句</h1><p class="muted">每天一句实用英语，听一听、读一读，学会了就点“我学会了”。可以换级别，每个级别每天一句。</p>
+    <h1>💬 每日短句</h1><p class="muted">听一听、读一读，学会了点“我学会了”，然后点“下一句”继续，想学多少学多少。下次打开会接着上次的位置。</p>
     ${levelBar()}
     <div class="card rise">
-      <span class="pill brand">${esc(s.scenario)}</span>
+      <div class="row"><span class="pill brand">${esc(s.scenario)}</span>${isToday ? `<span class="pill sun">今日短句</span>` : ""}<span class="muted small" style="margin-left:auto">第 ${i + 1} / ${pool.length} 句</span></div>
       <p class="mt" style="font-size:1.7rem;font-weight:800">${esc(s.text_en)} ${speakBtn(s.text_en)}</p>
       <p class="muted" style="font-size:1.1rem">${zhx(s.text_zh)}</p>
       ${kw.length ? `<p class="mt small muted">关键单词（点击加入生词本）：</p><div>${kw.map((w) =>
         `<button class="chip ${S.vocab[w.key] ? "on" : ""}" data-add="${w.key}">${esc(w.headword)} <small>${esc(w.meaning_zh)}</small></button>`).join("")}</div>` : ""}
-      <div class="row mt"><button class="btn sun" id="learn" ${learned ? "disabled" : ""}>${learned ? "✅ 今天已学会" : "我学会了 (+10 经验)"}</button>
+      <div class="row mt"><button class="btn sun" id="learn" ${learned ? "disabled" : ""}>${learned ? "✅ 已学会" : "我学会了 (+10 经验)"}</button>
       <button class="btn ghost" id="shadow">跟读三遍 🔁</button></div>
+      <div class="row mt"><button class="btn ghost" id="prev">⬅ 上一句</button><button class="btn ${learned ? "" : "ghost"}" id="nextS">下一句 ➡</button></div>
     </div>
     <h2 class="mt2">已经学会的短句（${learnedList.length} 句，其中${LEVELS[curLevel()]} ${lvDone} / ${lvTotal}）</h2>
     ${learnedList.length ? learnedList.map((x) => `<div class="word"><div style="flex:1"><div class="hw">${esc(x.text_en)} ${speakBtn(x.text_en, false)}</div>
@@ -900,9 +917,15 @@ route("/sentence", (el) => {
   $$("[data-add]", el).forEach((b) => b.addEventListener("click", () => {
     if (addWord(b.dataset.add)) { b.classList.add("on", "pop"); toast(`已加入生词本：${WORD[b.dataset.add].headword}`); }
   }));
+  const go2 = (i2) => { S.pos[k] = (i2 + pool.length) % pool.length; save(); render(); };
+  $("#prev").addEventListener("click", () => go2(i - 1));
+  $("#nextS").addEventListener("click", () => { // next sentence you have not learned yet
+    for (let n = 1; n <= pool.length; n++) { const j = (i + n) % pool.length; if (!S.sentences[pool[j].key]) return go2(j); }
+    go2(i + 1);
+  });
   $("#learn").addEventListener("click", () => {
     S.sentences[s.key] = todayKey(); record("reading", true);
-    const xp = grant(10, 2, { once: `sentence:${s.key}` });
+    const xp = grant(10, 2, { once: `sentence:${s.key}`, cap: ["sentence", 150] });
     Sound.play("star"); if (xp) { confetti(40); toast(`+${xp} 经验 🪙 +2`); }
     render();
   });
@@ -921,7 +944,7 @@ function wordCard(w, opts = {}) {
       ${v ? `<span class="pill ${v.status === "mastered" ? "mint" : v.status === "learning" ? "brand" : "gray"} small">${STATUS[v.status]}</span>` : ""}</div>
     <div>${zhx(w.meaning_zh, "span")}</div>
     ${w.example_en ? `<div class="small mt" style="margin-top:4px">${esc(w.example_en)} ${speakBtn(w.example_en, false)} <span class="muted">${zhx(w.example_zh || "")}</span></div>` : ""}
-    ${v && (v.right || v.wrong) ? `<div class="small muted">练习：答对 ${v.right} 次 · 答错 ${v.wrong} 次</div>` : ""}
+    ${v ? `<div class="small muted">记忆：${memText(v)}${v.right || v.wrong ? ` · 答对 ${v.right || 0} 次 · 答错 ${v.wrong || 0} 次` : ""}</div>` : ""}
   </div><div class="row" style="flex-direction:column;align-items:stretch">
     ${v ? `${v.status !== "mastered" ? `<button class="btn small" data-act="master">✅ 掌握了</button>` : `<button class="btn small ghost" data-act="learning">再复习</button>`}
       <button class="btn small ghost" data-act="remove">移出</button>`
@@ -948,7 +971,9 @@ route("/vocab", (el) => {
         <span class="muted">第 ${pg + 1} / ${pages} 页</span><button class="btn small ghost" data-pg="1" ${pg >= pages - 1 ? "disabled" : ""}>下一页 ▶</button></div>` : "";
     const found = ql ? WORDS.filter((w) => w.headword.toLowerCase().includes(ql) || w.meaning_zh.includes(q.trim())).slice(0, 12) : [];
     el.innerHTML = `
-      <h1>📒 生词本</h1><p class="muted">在游戏和故事里遇到的单词可以加进来，答错的单词会自动变成“学习中”。</p>
+      <h1>📒 生词本</h1><p class="muted">这里是你收藏的单词清单：用来查看、搜索、整理。在“学单词”、游戏、故事里遇到的词都会收进来。想考自己，请去“🔁 复习”。</p>
+      <div class="card mb row" style="justify-content:space-between"><span>共收藏 <b>${Object.keys(S.vocab).length}</b> 个词 · 今天要复习 <b>${dueWords().length}</b> 个</span>
+        <span class="row"><a class="btn small" href="#/review">🔁 去复习${dueWords().length ? ` (${dueWords().length})` : ""}</a><a class="btn small ghost" href="#/learn">🧠 学新单词</a></span></div>
       <div class="card mb"><b>查单词并加入生词本</b>
         <input id="q" class="text mt" placeholder="输入英文或中文，例如 apple 或 苹果" value="${esc(q)}">
         ${ql ? (found.length ? `<div class="mt">${found.map((w) => wordCard(w)).join("")}</div>` : `<p class="muted mt">词库里没有找到。词库共有 ${WORDS.length} 个单词。</p>`) : ""}
@@ -1592,31 +1617,37 @@ route("/settings", (el) => {
 // ================================================================ flash cards: learn new words / review
 /** mode "learn": new words of the chosen level. mode "review": words that are due. */
 function flashPage(el, mode) {
-  const st = { known: 0, unknown: 0, skipped: 0, seen: new Set(), skip: new Set() };
+  const st = { known: 0, unknown: 0, skipped: 0, skip: new Set() };
   let cur = null, revealed = false, after = false;
-  const queue = () => {
-    if (mode === "review") return dueWords().filter((w) => !st.skip.has(w.key) && !st.seen.has(w.key));
-    return wordsOf().filter((w) => !S.vocab[w.key] && !st.skip.has(w.key) && !st.seen.has(w.key));
+  const lvKey = () => "w" + curLevel();
+  /** learn: next not-yet-recorded word AFTER where the learner stopped last time (so reopening continues, not restarts) */
+  const nextNew = () => {
+    const list = wordsOf(), n = list.length, start = S.pos[lvKey()] || 0;
+    for (let k = 0; k < n; k++) { const i = (start + k) % n; if (!S.vocab[list[i].key]) return { w: list[i], i }; }
+    return null;
   };
+  const nextDue = () => { const q = dueWords().filter((w) => !st.skip.has(w.key)); return q.length ? { w: q[0], i: -1 } : null; };
   const total = () => (mode === "review" ? dueWords().length : wordsOf().filter((w) => !S.vocab[w.key]).length);
   const title = mode === "review" ? "🔁 复习单词" : `🧠 学新单词 · ${LEVELS[curLevel()]}`;
-  const pick = () => { const q = queue(); cur = q.length ? (mode === "learn" ? q[0] : q[0]) : null; revealed = false; after = false; };
-  const sum = () => `<p class="muted small">本次：记住 ${st.known} · 不认识 ${st.unknown} · 跳过 ${st.skipped}</p>`;
+  let curIdx = -1;
+  const pick = () => { const r = mode === "review" ? nextDue() : nextNew(); cur = r ? r.w : null; curIdx = r ? r.i : -1; revealed = false; after = false; };
+  const advance = () => { if (mode === "learn" && curIdx >= 0) { S.pos[lvKey()] = (curIdx + 1) % wordsOf().length; save(); } };
+  const sum = () => `<p class="muted small">本次：记住 ${st.known} · 不认识 ${st.unknown} · 跳过 ${st.skipped} · 今天一共学/复习了 ${doneToday()} 个</p>`;
+  const learnedInLevel = () => wordsOf().filter((w) => S.vocab[w.key]).length;
   const draw = () => {
     if (!cur) {
       const left = total();
       el.innerHTML = `<div class="flash"><h1>${title}</h1>${mode === "learn" ? levelBar() : ""}
         <div class="card center rise"><div style="font-size:3rem">${mode === "review" ? "🎉" : "✅"}</div>
-        <h2>${mode === "review" ? "今天的复习做完了！" : left ? "这一轮看完了" : `${LEVELS[curLevel()]}词库的新单词都学过了！`}</h2>${sum()}
-        <p class="muted">${mode === "review" ? "“不认识”的词明天还会出现，“记住了”的词会隔更久再复习。" : "点“记住了”或“不认识”的词，会自动进入复习计划；“下一个”不会记录。"}</p>
-        <div class="row" style="justify-content:center">${mode === "learn" && left ? `<button class="btn" id="again">再看一轮（${left} 个没学）</button>` : ""}
-        <a class="btn ghost" href="${mode === "review" ? "#/learn" : "#/review"}">${mode === "review" ? "去学新单词" : "去复习"}</a><a class="btn ghost" href="#/">回首页</a></div></div></div>`;
+        <h2>${mode === "review" ? "今天的复习做完了！" : `${LEVELS[curLevel()]}词库的新单词都学过了！`}</h2>${sum()}
+        <p class="muted">${mode === "review" ? "“不认识”的词明天还会出现，“记住了”的词会隔更久再复习。" : "可以换一个级别，或者去复习。"}</p>
+        <div class="row" style="justify-content:center"><a class="btn ghost" href="${mode === "review" ? "#/learn" : "#/review"}">${mode === "review" ? "去学新单词" : "去复习"}</a><a class="btn ghost" href="#/">回首页</a></div></div></div>`;
       bindLevel(el);
-      $("#again", el)?.addEventListener("click", () => { st.skip.clear(); st.seen.clear(); pick(); draw(); });
       return;
     }
     const w = cur, v = S.vocab[w.key];
-    el.innerHTML = `<div class="flash"><div class="spread"><h1>${title}</h1><span class="pill brand">${mode === "review" ? "待复习" : "还没学"} ${total()}</span></div>
+    el.innerHTML = `<div class="flash"><div class="spread"><h1>${title}</h1><span class="pill brand">${mode === "review" ? `待复习 ${total()}` : `已学 ${learnedInLevel()} / ${wordsOf().length}`}</span></div>
+      <p class="muted small">${mode === "review" ? "系统挑出今天该复习的词来考你。" : "按顺序学新词，下次打开会接着上次的位置继续。"}</p>
       ${mode === "learn" ? levelBar() : ""}
       <div class="card rise mt"><div class="hw2">${esc(w.headword)}</div>
         <div class="muted">${esc(w.pos || "")} ${esc(w.ipa_us || "")} ${speakBtn(w.headword)}</div>
@@ -1628,13 +1659,13 @@ function flashPage(el, mode) {
         <div class="btns"><button class="btn good" id="yes">✅ 记住了</button><button class="btn bad2" id="no">❌ 不认识</button></div>
         <div class="btns" style="grid-template-columns:1fr"><button class="btn ghost" id="next">⏭ 下一个（不记录）</button></div>`}
       </div>${sum()}</div>`;
-    bindLevel(el, () => { st.skip.clear(); st.seen.clear(); pick(); draw(); });
+    bindLevel(el, () => { pick(); draw(); });
     Speech.say(w.headword);
     $("#show", el)?.addEventListener("click", () => { revealed = true; draw(); });
     const move = () => { pick(); draw(); };
-    $("#yes", el)?.addEventListener("click", () => { rateWord(w.key, true); st.known++; st.seen.add(w.key); Sound.play("correct"); move(); });
-    $("#no", el)?.addEventListener("click", () => { rateWord(w.key, false); st.unknown++; st.seen.add(w.key); Sound.play("wrong"); revealed = true; after = true; draw(); });
-    $("#next", el)?.addEventListener("click", () => { st.skipped++; st.skip.add(w.key); move(); });
+    $("#yes", el)?.addEventListener("click", () => { rateWord(w.key, true); advance(); st.known++; Sound.play("correct"); move(); });
+    $("#no", el)?.addEventListener("click", () => { rateWord(w.key, false); advance(); st.unknown++; Sound.play("wrong"); revealed = true; after = true; draw(); });
+    $("#next", el)?.addEventListener("click", () => { st.skipped++; st.skip.add(w.key); advance(); move(); });
     $("#cont", el)?.addEventListener("click", move);
   };
   pick(); draw();
