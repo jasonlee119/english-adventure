@@ -710,14 +710,34 @@ const Speech = {
   ok: () => "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined",
   voices() { return this.ok() ? speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith("en")) : []; },
   pick() { const vs = this.voices(); return vs.find((v) => v.name === S.settings.voice) || vs.find((v) => v.lang === "en-US" && v.localService) || vs.find((v) => v.lang === "en-US") || vs[0]; },
-  say(text, slow = false) {
+  _live: null, _timer: null, _tok: 0,
+  // Edge/Chrome can leave the engine stuck (paused, or an utterance garbage-collected before it ends),
+  // and online voices sometimes fail silently. So: keep a reference, resume the engine, and if nothing
+  // starts within ~1.2 s retry once with a local voice (then with the browser default).
+  say(text, slow = false, attempt = 0) {
     if (!this.ok() || !text) return;
     try {
+      const tok = ++this._tok;
+      clearTimeout(this._timer);
       speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      const v = this.pick(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "en-US";
-      u.rate = slow ? Math.max(0.5, S.settings.rate * 0.65) : S.settings.rate;
-      speechSynthesis.speak(u);
+      try { speechSynthesis.resume(); } catch { /* ignore */ }
+      setTimeout(() => { try {
+        if (tok !== this._tok) return;
+        const u = new SpeechSynthesisUtterance(text);
+        const vs = this.voices();
+        let v = this.pick();
+        if (attempt === 1) v = vs.find((x) => x.localService && x.lang === "en-US") || vs.find((x) => x.localService) || null;
+        if (attempt >= 2) v = null;
+        if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "en-US";
+        u.rate = slow ? Math.max(0.5, S.settings.rate * 0.65) : S.settings.rate;
+        let started = false;
+        const retry = () => { if (!started && tok === this._tok && attempt < 2) this.say(text, slow, attempt + 1); };
+        u.onstart = () => { started = true; clearTimeout(this._timer); };
+        u.onerror = (e) => { if (e && (e.error === "canceled" || e.error === "interrupted")) return; retry(); };
+        this._live = u; // keep a reference so the browser does not collect it mid-speech
+        speechSynthesis.speak(u);
+        this._timer = setTimeout(retry, 1200);
+      } catch { /* ignore */ } }, 60);
     } catch { /* never break the page because of speech */ }
   },
 };
